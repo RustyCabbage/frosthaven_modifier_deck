@@ -11,7 +11,7 @@
   const tab = (t) => click('tab-' + t);
   const settle = async (t = 9000) => { await wait(170); for (let i = 0; i < t / 40 && ($('panel').classList.contains('busy') || /Calculating/.test($('panel').textContent + $('summary').textContent) || $('rankbar')); i++) await wait(40); };
   const bad = () => /undefined|NaN|\[object|null/.test(document.body.innerText);
-  const D = JSON.parse($('fh-data').textContent), locked = D.locked.map((b) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.blob), (c) => c.charCodeAt(0)))));
+  const DATA = JSON.parse($('fh-data').textContent), D = DATA.games.fh, all34 = Object.values(DATA.games).flatMap((g) => g.locked), nG = D.locked.length, nS = nG + DATA.games.gh.locked.length, locked = all34.map((b) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.blob), (c) => c.charCodeAt(0)))));
   const names = locked.flatMap((c) => [c.name, c.color]), page = () => $('build').outerHTML + $('setup').outerHTML + $('output').outerHTML + $('dialog').outerHTML + $('summary').outerHTML;
   const leak = (skip = []) => names.filter((n) => !skip.includes(n) && page().toLowerCase().includes(String(n).toLowerCase())).length;
   try {
@@ -38,10 +38,26 @@
       const wait2 = async () => { await new Promise((r) => setTimeout(r, 400)); await settle(20000); }, pick = (id, v) => { const e = $(id); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
       const differs = async (what, on, off) => { on(); await wait2(); const x = col(2).join(); off(); await wait2(); ok(`${what} changes the scores, and back`, x !== u0 && col(2).join() === u0 && !bad()); };
       await differs('Character level', () => pick('n-lvl', '9'), () => pick('n-lvl', '1')); await differs('Enemy level', () => pick('n-enemy', '7'), () => pick('n-enemy', ''));
-      await differs('Disadvantage', () => set('n-dis', 50), () => set('n-dis', 0)); await differs('Advantage', () => set('n-adv', 50), () => set('n-adv', 0)); await differs('Usual bonus', () => set('n-bonus', 2), () => set('n-bonus', 0)); ok('Score is useful damage plus half the bad draws avoided', [...$('rank').tBodies[0].rows].every((r) => { const v = (i) => parseFloat(r.cells[i].textContent.replace('−', '-')); return Math.abs(v(2) - (v(3) - 0.5 * v(5) / 100)) < 0.0016; })); await differs('Allies for a perk not taken yet', () => set('n-allies', 4), () => set('n-allies', 2));
+      ok('Simple: no advantage or disadvantage share to fill in', !$('n-adv') && !$('n-dis')); ok('Boost against shielded enemies starts at 1 and is in view', $('n-shield').value === '1' && !$('n-shield').closest('details')); await differs('Boost against shielded enemies', () => set('n-shield', 3), () => set('n-shield', 1)); await differs('Bonus on every attack', () => set('n-bonus', 2), () => set('n-bonus', 0)); ok('Score is useful damage plus a quarter of the weighted bad draws avoided', [...$('rank').tBodies[0].rows].every((r) => { const v = (i) => parseFloat(r.cells[i].textContent.replace('−', '-')); return Math.abs(v(2) - (v(3) - 0.25 * v(5) / 100)) < 0.0016; })); await differs('Allies for a perk not taken yet', () => set('n-allies', 4), () => set('n-allies', 2));
+      [...$('panel').querySelectorAll('.seg button')].find((q) => q.textContent === 'The attack I set up').click(); await wait2(); ok('The attack I set up: attack bar is back', getComputedStyle($('setup')).display !== 'none' && /Attack 3/.test($('panel').textContent)); [...$('panel').querySelectorAll('.seg button')].find((q) => q.textContent === 'Typical attacks').click(); await wait2(); ok('... and back again', col(2).join() === u0);
+      mode(1); await settle(); tab('next'); await wait2(); ok('Full: same scores as simple', col(2).join() === u0); await differs('Disadvantage', () => set('n-dis', 50), () => set('n-dis', 0)); await differs('Advantage', () => set('n-adv', 50), () => set('n-adv', 0));
       set('n-adv', 80); set('n-dis', 60); await wait2(); ok('Advantage and disadvantage stay within 100%', $('n-adv').value === '40' && $('n-dis').value === '60', $('n-adv').value + ' / ' + $('n-dis').value); set('n-adv', 0); set('n-dis', 0); await wait2();
-      [...$('panel').querySelectorAll('.seg button')].find((q) => q.textContent === 'The attack I set up').click(); await wait2(); ok('The attack I set up: attack bar is back', getComputedStyle($('setup')).display !== 'none' && /Attack 3/.test($('panel').textContent)); [...$('panel').querySelectorAll('.seg button')].find((q) => q.textContent === 'Typical attacks').click(); await wait2(); ok('... and back again', col(2).join() === u0); }
+      set('n-dis', 50); await wait2(); mode(0); await settle(); tab('next'); await wait2(); ok('Simple ignores a share set in full mode', col(2).join() === u0); mode(1); await settle(); tab('next'); await wait2(); set('n-dis', 0); await wait2(); }
     tab('results'); mode(1);
+    /* ---- the other game ---- */
+    { const go = async (i) => { $('game').querySelectorAll('button')[i].click(); await settle(20000); }, pickBy = (v) => { const e = $('cls'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
+      mode(0); await settle(); tab('results'); await settle(); $('p0-0').click(); await settle(); const cls0 = $('cls').value; await go(1);
+      ok('Gloomhaven: title, 15 boxes, six open classes and 11 symbols', /^Gloomhaven/.test($('title').textContent) && /0 of 15/.test($('build').textContent) && [...$('cls').options].filter((o) => o.value[0] === 'g').map((o) => o.textContent).join() === DATA.games.gh.open.map((c) => c.name).join() && [...$('cls').options].filter((o) => o.value[0] === 'G').length === 11);
+      ok('Gloomhaven: no locked name or colour on the page', leak() === 0, leak());
+      segs()[2].click(); await settle(); ok('Gloomhaven: the base deck with advantage is the same as in Frosthaven', picked() === '99.5%', picked()); segs()[1].click(); await settle();
+      tab('next'); await settle(20000); ok('Gloomhaven: best next perk', $('rank').tBodies[0].rows.length === DATA.games.gh.open[0].perks.length && !bad()); $('rank').querySelector('td button').click(); await settle(20000); const took = $('build').textContent.includes('1 of 15');
+      mode(1); await settle(); ok('Gloomhaven: no ward, brittle or choice with advantage', !$('t0-ward') && !$('t0-brittle') && !$('s-adv') && !!$('t0-poison')); tab('notes'); ok('Gloomhaven: its own rules in the notes', /first edition/.test($('panel').textContent) && !/Ward/.test($('panel').textContent) && !bad());
+      mode(0); await settle(); tab('results'); await go(0); ok('Back to Frosthaven: the build is still there', $('cls').value === cls0 && /1 of 18/.test($('build').textContent) && /^Frosthaven/.test($('title').textContent)); await go(1); ok('... and so is the Gloomhaven one', took && /1 of 15/.test($('build').textContent)); click('none'); await go(0);
+      await go(2); ok('Gloomhaven 2e: title, 18 boxes, six open classes and 12 symbols', /^Gloomhaven 2e/.test($('title').textContent) && /0 of 18/.test($('build').textContent) && [...$('cls').options].filter((o) => o.value[0] === 's').map((o) => o.textContent).join() === DATA.games.gh2e.open.map((c) => c.name).join() && [...$('cls').options].filter((o) => o.value[0] === 'S').length === 12);
+      ok('Gloomhaven 2e: no locked name or colour on the page', leak() === 0, leak()); $('p0-0').click(); await settle(); tab('next'); await settle(20000); ok('Gloomhaven 2e: best next perk', $('rank') && !bad());
+      mode(1); await settle(); ok('Gloomhaven 2e: ward but no brittle, and a choice with advantage', !!$('t0-ward') && !$('t0-brittle') && !!$('s-adv')); tab('notes'); ok('Gloomhaven 2e: its own notes', /second edition has its own/.test($('panel').textContent) && !/Brittle|brittle from/.test($('panel').textContent) && !bad());
+      mode(0); await settle(); await go(0); ok('Three games: Frosthaven kept its build', /1 of 18/.test($('build').textContent) && $('cls').value === cls0); await go(2); ok('... and so did Gloomhaven 2e', /1 of 18/.test($('build').textContent) && $('cls').value === 's0'); click('none');
+      await go(0); click('none'); mode(1); await settle(); }
     /* ---- full mode ---- */
     [...$('panel').querySelectorAll('.seg button')].find((b) => b.textContent === 'Damage')?.click();
     set('compare', false); for (const i of ['s-attack']) set(i, 3); set('s-pierce', 0); set('s-attacks', 1); set('s-nT', 1); set('s-summon', false);
@@ -53,19 +69,20 @@
     ok('Nor in saved data', !names.some((n) => (localStorage.getItem(KEY) || '').toLowerCase().includes(String(n).toLowerCase())));
     ok('Nor readable in the page source', !names.some((n) => document.documentElement.outerHTML.toLowerCase().includes(String(n).toLowerCase())));
     /* every class: all perks, every input its cards ask for, every tab */
-    let n = 0, inputs = 0, sims = 0; const shown = [];
-    const refs = [...$('cls').options].map((o) => o.value);
+    let n = 0, inputs = 0, sims = 0; const shown = [], pickGame = (i) => $('game').querySelectorAll('button')[i].click();
+    for (const [gi, max] of [[1, 15], [2, 18], [0, 18]]) { pickGame(gi); await settle();
+    const refs = [...$('cls').options].map((o) => o.value); if (refs.length !== (gi === 2 ? 18 : 17)) ok('17 or 18 classes to pick from', false, refs.length);
     for (const r of refs) {
-      if (r[0] === 'L') {
+      if ('LGS'.includes(r[0])) {
         const s = $('cls'); s.value = r; s.dispatchEvent(new Event('change', { bubbles: true }));
         if (!$('dialog').open) throw new Error('no reveal question'); $('dialog').querySelector('button.primary').click();
-        const me = locked[+r.slice(1)]; shown.push(me.name, me.color); const others = names.filter((x) => !shown.includes(x));
-        const seen = others.filter((x) => page().toLowerCase().includes(String(x).toLowerCase())).length; if (seen) ok(`Revealing ${D.locked[+r.slice(1)].term} shows only that one`, false, seen);
+        const at = +r.slice(1) + ({ G: nG, S: nS }[r[0]] || 0), me = locked[at]; shown.push(me.name, me.color); const others = names.filter((x) => !shown.includes(x));
+        const seen = others.filter((x) => page().toLowerCase().includes(String(x).toLowerCase())).length; if (seen) ok(`Revealing ${all34[at].term} shows only that one`, false, seen);
       } else { const s = $('cls'); s.value = r; s.dispatchEvent(new Event('change', { bubbles: true })); }
       if ($('cls').value !== r) throw new Error('class not selected');
-      const boxes = $('build').querySelectorAll('.perks input'); if (boxes.length !== 18) ok(`class ${n + 1} has 18 boxes`, false, boxes.length);
-      for (let k = 0; k < 18; k++) { const b = $('build').querySelectorAll('.perks input')[k]; if (!b.checked) b.click(); }
-      if (!/18 of 18/.test($('build').textContent)) ok(`class ${n + 1} all ticked`, false);
+      const boxes = $('build').querySelectorAll('.perks input'); if (boxes.length !== max) ok(`class ${n + 1} has ${max} boxes`, false, boxes.length);
+      for (let k = 0; k < max; k++) { const b = $('build').querySelectorAll('.perks input')[k]; if (!b.checked) b.click(); }
+      if (!$('build').textContent.includes(`${max} of ${max}`)) ok(`class ${n + 1} all ticked`, false);
       set('t0-hp', 6); set('t0-shield', 1); set('s-summon', n % 2 === 0);
       if ($('s-nE')) set('s-nE', 1);
       for (const e of $('setup').querySelectorAll('input[id^=c-], input[id^=t0-]')) if (!/^t0-(hp|shield|adv|dis|poison|ward|brittle)$/.test(e.id)) { inputs++; set(e.id, e.type === 'checkbox' ? true : 1); }
@@ -75,8 +92,8 @@
       tab('notes'); if (bad() || !$('handled').rows.length) ok(`class ${n + 1} notes`, false);
       tab('manual'); for (let k = 0; k < 6; k++) { const b = [...$('manbtns').querySelectorAll('button[id^=atk]')].find((x) => !x.disabled); if (b) b.click(); else click('resett'); } click('endround'); if (bad()) ok(`class ${n + 1} manual text`, false);
       click('newdeck'); tab('results'); n++;
-    }
-    ok(`All ${n} classes: 18 boxes ticked one by one, results, notes and manual draws (${inputs} situational inputs used)`, n === 17);
+    } }
+    ok(`All ${n} classes of the three games: every box ticked one by one, results, notes and manual draws (${inputs} situational inputs used)`, n === 52);
     /* best next perk with Take */
     { const s = $('cls'); s.value = 'o4'; s.dispatchEvent(new Event('change', { bubbles: true })); } if (!/18|0 of/.test($('build').textContent)) throw new Error('x'); click('none'); tab('next'); await settle(20000);
     const rows = $('rank').tBodies[0].rows, first = rows[0].cells[1].textContent; ok('Best next perk lists every perk left', rows.length === D.open[4].perks.length, `${rows.length}, first: ${first} ${rows[0].cells[2].textContent}`);
@@ -107,6 +124,9 @@
     click('lockbtn'); [...$('dialog').querySelectorAll('button')].filter((b) => b.textContent === 'Hide again').forEach(() => [...$('dialog').querySelectorAll('button')].find((b) => b.textContent === 'Hide again').click()); { const w = D.locked[4].term; [...$('dialog').querySelectorAll('button')].find((b) => b.textContent === w).click(); $('dialog').querySelector('button.primary').click(); } ok('A symbol button reveals that class', $('cls').value === 'L4'); click('saveA'); click('lockbtn'); [...$('dialog').querySelectorAll('button')].find((b) => b.textContent === 'Hide again').click(); [...$('dialog').querySelectorAll('button')].find((b) => b.textContent === 'Close').click();
     await settle(); ok('Hidden again: nothing left on the page, saved builds included', leak() === 0, leak());
     for (const t of ['light', 'dark', 'auto']) { while (!$('theme').textContent.includes(t)) click('theme'); await wait(30); } ok('Theme button works', true);
+    /* the hidden game keeps its build and drawn cards in saved data */
+    { mode(1); await settle(); $('game').querySelectorAll('button')[0].click(); await settle(); click('none'); await settle(); if ($('reshuffle')) click('reshuffle'); $('deckcards').querySelector('button').click(); await settle(); $('game').querySelectorAll('button')[1].click(); await settle();
+      const kept = JSON.parse(localStorage.getItem(KEY)).other.fh; ok('The hidden game keeps the cards you marked as drawn', kept && [kept.A, kept.B].flatMap((b) => Object.values(b.disc)).reduce((a, b) => a + b, 0) === 1); $('game').querySelectorAll('button')[0].click(); await settle(); ok('... and shows them when you switch back', /19 of 20/.test($('deckhead').textContent)); click('reshuffle'); await settle(); }
     ok('No errors', errs.length === 0, errs.slice(0, 3).join(' | ') || 'none');
   } catch (e) { ok('Sweep stopped: ' + e.message, false, (e.stack || '').split('\n')[1]); }
   console.error = ce;

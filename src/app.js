@@ -29,14 +29,23 @@
 
   /* ---------- classes ---------- */
   const lockedCache = {};
-  const outer = (ref) => DATA.locked[+ref.slice(1)];
-  const isLocked = (ref) => ref[0] === 'L';
-  function peek(ref) { return isLocked(ref) ? (lockedCache[ref] = lockedCache[ref] || JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(outer(ref).blob), (c) => c.charCodeAt(0))))) : DATA.open[+ref.slice(1)]; }
-  const exists = (ref) => /^[oL]\d+$/.test(ref) && +ref.slice(1) < (isLocked(ref) ? DATA.locked : DATA.open).length;
+  /* a class is a letter and a position: o and L are Frosthaven's open and locked classes, g and G Gloomhaven's, s and S those of its second edition */
+  const LETTERS = { fh: 'oL', gh: 'gG', gh2e: 'sS' }, gameOf = (ref) => Object.keys(LETTERS).find((g) => LETTERS[g].includes(ref[0])) || 'fh', FIRST = { fh: 'o0', gh: 'g0', gh2e: 's0' };
+  const listOf = (ref) => DATA.games[gameOf(ref)][isLocked(ref) ? 'locked' : 'open'];
+  const outer = (ref) => listOf(ref)[+ref.slice(1)];
+  const isLocked = (ref) => 'LGS'.includes(ref[0]);
+  function peek(ref) { return isLocked(ref) ? (lockedCache[ref] = lockedCache[ref] || JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(outer(ref).blob), (c) => c.charCodeAt(0))))) : listOf(ref)[+ref.slice(1)]; }
+  const exists = (ref) => /^[oLgGsS]\d+$/.test(ref) && +ref.slice(1) < listOf(ref).length;
   const visible = (ref) => !isLocked(ref) || st.revealed.includes(ref);
   /* locked classes go by their symbol, the spoiler-free name the community and the official FAQ use */
   const nameOf = (ref) => (!isLocked(ref) ? peek(ref).name : visible(ref) ? `${peek(ref).name} (${outer(ref).term})` : outer(ref).term);
-  const LOCKED = DATA.locked.map((_, i) => 'L' + i).sort((a, b) => (outer(a).term < outer(b).term ? -1 : 1));
+  const LOCKED = {}, OPEN = {};
+  for (const [g, [o, l]] of Object.entries(LETTERS)) {
+    OPEN[g] = DATA.games[g].open.map((_, i) => o + i);
+    LOCKED[g] = DATA.games[g].locked.map((_, i) => l + i).sort((a, b) => (outer(a).term < outer(b).term ? -1 : 1));
+  }
+  /* the game on the page is the game of build A; both builds are always from the same game */
+  const gameId = () => gameOf(st.A.cls), game = () => DATA.games[gameId()], first1 = () => gameId() === 'gh', noBrittle = () => gameId() !== 'fh';
   const icon = (ref) => h('span', { class: 'icon', 'aria-hidden': 'true', style: `--i:url("data:image/svg+xml,${encodeURIComponent((isLocked(ref) ? outer(ref) : peek(ref)).icon).replace(/'/g, '%27')}")` });
   const made = (cls, ticks) => ({ cls, ticks: ticks || zero(cls), disc: {} });
   const zero = (ref) => peek(ref).perks.map(() => 0);
@@ -45,7 +54,7 @@
   const newTarget = () => ({ shield: 0, hp: null, poison: false, ward: false, brittle: false, adv: false, dis: false, s: {} });
   const fresh = () => ({
     simple: true, theme: 'auto', revealed: [], saves: [], edit: 'A', compare: false,
-    A: { cls: 'o0', ticks: null, disc: {} }, B: { cls: 'o0', ticks: null, disc: {} },
+    A: { cls: 'o0', ticks: null, disc: {} }, B: { cls: 'o0', ticks: null, disc: {} }, other: {},
     extra: { bless: 0, curse: 0, itemMinus: 0, scenMinus: 0 },
     set: { attack: 3, pierce: 0, attacks: 1, summon: false, order: 'addFirst', advRule: 'damage', method: 'auto', n: 200000, seed: 12345, nT: 1, nE: 0, ctx: {} },
     targets: [newTarget()], extras: [], tab: 'results', scope: 'total', curve: 'exact', measure: 'mod', modAt: -1, nextSort: 'score', nextFx: false, next: { basis: 'play', lvl: 1, enemy: null }, play: {}, atLeast: 4, manual: 'A'
@@ -59,7 +68,7 @@
     if (raw && typeof raw === 'object') {
       if (!raw.next) delete raw.nextSort; /* saved before there was a score to sort by */
       if (raw.next && typeof raw.next === 'object') { const n = raw.next; st.next = { basis: n.basis === 'setup' ? 'setup' : 'play', lvl: clamp(n.lvl || 1, 1, 9), enemy: Number.isInteger(n.enemy) ? clamp(n.enemy, 0, 7) : null }; }
-      if (raw.play && typeof raw.play === 'object') for (const r of Object.keys(raw.play)) if (exists(r) && raw.play[r]) { const adv = clamp(raw.play[r].adv || 0, 0, 100); st.play[r] = { adv, dis: clamp(raw.play[r].dis || 0, 0, 100 - adv), bonus: clamp(raw.play[r].bonus || 0, 0, 20) }; }
+      if (raw.play && typeof raw.play === 'object') for (const r of Object.keys(raw.play)) if (exists(r) && raw.play[r]) { const adv = clamp(raw.play[r].adv || 0, 0, 100); st.play[r] = { adv, dis: clamp(raw.play[r].dis || 0, 0, 100 - adv), bonus: clamp(raw.play[r].bonus || 0, 0, 20), shield: clamp(raw.play[r].shield ?? 1, 0, 20) }; }
       for (const k of ['simple', 'nextSort', 'nextFx', 'measure', 'modAt', 'theme', 'edit', 'compare', 'tab', 'scope', 'curve', 'atLeast', 'manual']) if (typeof raw[k] === typeof st[k]) st[k] = raw[k];
       if (Array.isArray(raw.revealed)) st.revealed = raw.revealed.filter((r) => typeof r === 'string' && isLocked(r) && exists(r));
       if (Array.isArray(raw.saves)) st.saves = raw.saves.map(cleanBuild).filter(Boolean);
@@ -68,6 +77,11 @@
       if (Array.isArray(raw.extras)) st.extras = raw.extras.map((t) => Object.assign(newTarget(), t));
       for (const b of ['A', 'B']) if (raw[b] && exists(String(raw[b].cls)) && visible(raw[b].cls)) st[b] = { cls: raw[b].cls, ticks: raw[b].ticks, disc: raw[b].disc && typeof raw[b].disc === 'object' ? raw[b].disc : {} };
     }
+    if (gameOf(st.B.cls) !== gameOf(st.A.cls)) st.B = { cls: st.A.cls, ticks: st.A.ticks, disc: {} };
+    /* the builds you had in the games that are not shown now, by game; an older save holds just one pair */
+    const old = raw && raw.other, pairs = !old || typeof old !== 'object' ? [] : old.A ? [old] : Object.values(old), okay = (b) => b && exists(String(b.cls)) && visible(b.cls) && gameOf(b.cls) !== gameOf(st.A.cls);
+    const again = (b) => Object.assign(made(b.cls, cleanTicks(b.cls, b.ticks)), { disc: b.disc && typeof b.disc === 'object' ? b.disc : {} });
+    st.other = {}; for (const o of pairs) if (o && okay(o.A) && okay(o.B) && gameOf(o.A.cls) === gameOf(o.B.cls)) st.other[gameOf(o.A.cls)] = { A: again(o.A), B: again(o.B) };
     for (const b of ['A', 'B']) st[b].ticks = cleanTicks(st[b].cls, st[b].ticks);
     if (!['A', 'B'].includes(st.edit) || !st.compare || st.simple) st.edit = 'A';
     st.set.nT = clamp(st.set.nT, 1, 6); st.set.nE = clamp(st.set.nE, 0, 4); sizeTargets();
@@ -80,10 +94,17 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); storeOk = true; } catch { storeOk = false; } }
   function sizeTargets() { while (st.targets.length < st.set.nT) st.targets.push(newTarget()); while (st.extras.length < st.set.nE) st.extras.push(newTarget()); }
 
+  function setGame(g) {
+    if (g === gameId()) return;
+    st.other[gameId()] = { A: st.A, B: st.B }; const was = st.other[g]; delete st.other[g];
+    st.A = was ? was.A : made(FIRST[g]); st.B = was ? was.B : made(FIRST[g]);
+    results = null; rank = null; rankKey = ''; applyGame(); renderTabs(); changed('build'); renderPanel();
+  }
+
   /* ---------- what the engine gets ---------- */
   const sides = () => (cmp() ? ['A', 'B'] : ['A']);
   /* Simple mode only ever uses what it shows: one attack, one target, no shield, no item cards. */
-  const SIMPLE_INPUTS = ['allies', 'infusions', 'negConds', 'tides', 'inWater', 'tInWater', 'invisible'];
+  const SIMPLE_INPUTS = ['allies', 'infusions', 'negConds', 'targetConds', 'lostCards', 'self2', 'active1', 'lostAction', 'near4', 'tides', 'inWater', 'tInWater', 'invisible'];
   const extraNow = () => (st.simple ? { bless: st.extra.bless, curse: st.extra.curse, itemMinus: 0, scenMinus: 0 } : st.extra);
   const deckFor = (b) => E.buildDeck(peek(st[b].cls).perks, st[b].ticks, extraNow(), st[b].disc);
   const outCount = (d) => d.cards.reduce((s, c) => s + c.out, 0);
@@ -96,10 +117,12 @@
     const s = st.set, n = needs();
     if (st.simple) {
       const t = st.targets[0], only = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => SIMPLE_INPUTS.includes(k)));
-      return { attack: s.attack, pierce: 0, attacks: 1, summon: false, order: 'addFirst', advRule: 'damage', ctx: only(s.ctx), targets: [Object.assign(newTarget(), { adv: t.adv, dis: t.dis, s: only(t.s) })], extras: [] };
+      return { attack: s.attack, pierce: 0, attacks: 1, summon: false, order: 'addFirst', advRule: 'damage', rules: game().rules, ctx: only(s.ctx), targets: [Object.assign(newTarget(), { adv: t.adv, dis: t.dis, s: only(t.s) })], extras: [] };
     }
-    return { attack: s.attack, pierce: s.pierce, attacks: s.attacks, summon: s.summon, order: s.order, advRule: s.advRule, ctx: s.ctx,
-      targets: st.targets.slice(0, s.nT), extras: n.extraTargets ? st.extras.slice(0, s.nE) : [] };
+    /* the first edition has no ward, and neither Gloomhaven has brittle */
+    const T = (l) => (noBrittle() ? l.map((t) => Object.assign({}, t, { ward: t.ward && !first1(), brittle: false })) : l);
+    return { attack: s.attack, pierce: s.pierce, attacks: s.attacks, summon: s.summon, order: s.order, advRule: s.advRule, rules: game().rules, ctx: s.ctx,
+      targets: T(st.targets.slice(0, s.nT)), extras: n.extraTargets ? T(st.extras.slice(0, s.nE)) : [] };
   }
   const opts = () => ({ method: st.simple ? 'auto' : st.set.method, n: st.set.n, seed: st.set.seed });
   const targetName = (i) => (i < st.set.nT ? `Target ${i + 1}` : `Extra target ${i - st.set.nT + 1}`);
@@ -161,15 +184,15 @@
     if (tabNow() === 'next') computeRank(); else rankKey = '';
   }
   /* Best next perk: what it is measured on. 'play' = the class's own printed attacks against real monsters, 'setup' = the attack set up on the page. */
-  const NO_PLAY = { adv: 0, dis: 0, bonus: 0 }, playOf = (ref) => st.play[ref] || NO_PLAY;
+  const NO_PLAY = { adv: 0, dis: 0, bonus: 0, shield: 1 }, playOf = (ref) => st.play[ref] || NO_PLAY;
   const enemyLevel = () => (st.next.enemy === null ? Math.ceil(st.next.lvl / 2) : st.next.enemy);
   const printed = (ref) => peek(ref).attacks.filter((a) => a[0] <= st.next.lvl).map((a) => a[1]);
   const only = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => SIMPLE_INPUTS.includes(k)));
   const byPlay = () => st.next.basis === 'play';
   const rankExtra = () => (byPlay() ? { bless: 0, curse: 0, itemMinus: st.simple ? 0 : st.extra.itemMinus, scenMinus: st.simple ? 0 : st.extra.scenMinus } : extraNow());
   function rankCases(ref) {
-    const left = DATA.left[enemyLevel()], p = playOf(ref);
-    if (byPlay()) return E.typical({ values: printed(ref), bonus: p.bonus, adv: p.adv / 100, dis: p.dis / 100, left, ctx: only(st.set.ctx), s: only(st.targets[0].s) });
+    const left = game().left[enemyLevel()], p = playOf(ref);
+    if (byPlay()) return E.typical({ rules: game().rules, values: printed(ref), bonus: p.bonus, shieldBonus: p.shield, adv: st.simple ? 0 : p.adv / 100, dis: st.simple ? 0 : p.dis / 100, left, ctx: only(st.set.ctx), s: only(st.targets[0].s) });
     const flat = []; left.forEach((l) => l.forEach((w, h) => { flat[h] = (flat[h] || 0) + w; }));
     return [{ w: 1, setup: engineSetup(), left: flat }];
   }
@@ -214,7 +237,7 @@
   function renderBuild() {
     const b = st.edit, cur = st[b], cls = peek(cur.cls), used = cur.ticks.reduce((s, x) => s + x, 0), deck = deckFor(b);
     const blocked = new Set(deck.problems.map((p) => p.perk));
-    const pickList = DATA.open.map((_, i) => 'o' + i).concat(LOCKED);
+    const pickList = OPEN[gameId()].concat(LOCKED[gameId()]);
     const optsOf = (l) => l.map((r) => h('option', { value: r, selected: r === cur.cls }, nameOf(r)));
     const shut = pickList.filter((r) => !visible(r));
     const select = h('select', { id: 'cls', class: 'grow', onchange: (e) => { const r = e.target.value; if (!visible(r)) { e.target.value = cur.cls; reveal(r); } else pickClass(b, r); } },
@@ -223,8 +246,9 @@
       h('div', { class: 'row between' },
         cmp() ? seg('Build to edit', [['A', [h('span', { class: 'dot A' }), 'Build A']], ['B', [h('span', { class: 'dot B' }), 'Build B']]], b, (v) => { st.edit = v; changed('build'); }) : h('h2', {}, 'Build'),
         !st.simple && check('Compare two builds', cmp(), (on) => { st.compare = on; if (on) { st.B = made(st.A.cls, st.A.ticks.slice()); st.edit = 'B'; } else st.edit = 'A'; changed('build'); }, 'compare')),
+      h('div', { id: 'game' }, seg('Game', Object.entries(DATA.games).map(([g, d]) => [g, d.name]), gameId(), setGame)),
       h('div', { class: 'row' }, icon(cur.cls), h('label', { for: 'cls' }, 'Class'), select, h('button', { type: 'button', class: 'small', id: 'lockbtn', onclick: () => reveal(null) }, 'Locked…')),
-      h('div', { class: 'row between' }, h('h2', {}, `Perks: ${used} of 18 boxes`), h('div', { class: 'row' },
+      h('div', { class: 'row between' }, h('h2', {}, `Perks: ${used} of ${game().boxes} boxes`), h('div', { class: 'row' },
         cmp() && h('button', { type: 'button', class: 'small', id: 'copy', onclick: () => { const o = b === 'A' ? 'B' : 'A'; st[b] = made(st[o].cls, st[o].ticks.slice()); changed('build'); } }, `Copy from ${b === 'A' ? 'B' : 'A'}`),
         h('button', { type: 'button', class: 'small', id: 'all', onclick: () => { cur.ticks = cls.perks.map((p) => p.count); changed('build'); } }, 'All'),
         h('button', { type: 'button', class: 'small', id: 'none', onclick: () => { cur.ticks = zero(cur.cls); changed('build'); } }, 'Clear'))),
@@ -244,7 +268,7 @@
       else out.push(tag('no effect on the deck'));
     }
     if (p.combined) out.push(' ', tag(t >= p.count ? 'all boxes ticked' : `works once all ${p.count} boxes are ticked`));
-    if (blocked) out.push(' ', h('div', { class: 'note' }, 'At least one ticked box does nothing: the card it replaces is no longer in the deck.'));
+    if (blocked) out.push(' ', h('div', { class: 'note' }, 'At least one ticked box does nothing: the card it replaces is not in the deck.'));
     return out;
   }
   function pickClass(b, ref) { if (ref === st[b].cls) return; st[b] = made(ref); changed('build'); }
@@ -262,7 +286,7 @@
       h('p', { class: 'fine' }, 'Playing now? Tap a card here when you draw it, and the odds follow.'),
       h('div', { class: 'cards', id: 'deckcards' }, cards.filter((c) => c.n > c.out).map((c) => chip(c, c.n - c.out, 1, 'in')), left === 0 && h('span', { class: 'fine' }, 'Empty: the discards are shuffled before the next draw.')),
       out > 0 && [h('h3', { id: 'dischead' }, `Discards: ${out}`), h('div', { class: 'cards', id: 'disccards' }, cards.filter((c) => c.out).map((c) => chip(c, c.out, -1, 'out')))],
-      hint && h('p', { class: 'fine' }, 'A 2x or Miss from the base deck has been drawn: shuffle at the end of this round.'),
+      hint && h('p', { class: 'fine' }, 'A card with the shuffle symbol (2x, Miss) has been drawn: shuffle at the end of this round.'),
       st.simple && h('div', { class: 'row', style: 'gap:6px 18px' }, step('bless', 'Blesses'), step('curse', 'Curses')),
       roll > 0 && h('p', { class: 'fine' }, '↻ and a dashed border mark rolling cards.'), kept.length > 0 && h('p', { class: 'fine' }, `Kept out by your perks: ${kept.join(' and ')}.`)]);
   }
@@ -272,13 +296,13 @@
     const d = $('dialog');
     const show = (r) => { st.revealed.push(r); st[st.edit] = made(r); d.close(); changed('build'); };
     const list = () => {
-      const shut = LOCKED.filter((r) => !visible(r)), seen = LOCKED.filter(visible);
-      d.replaceChildren(h('div', { class: 'stack' }, h('h2', {}, 'Locked classes'), h('p', {}, 'Shown by symbol only. Names, perks and colours stay hidden until you reveal a class.'),
+      const shut = LOCKED[gameId()].filter((r) => !visible(r)), seen = LOCKED[gameId()].filter(visible);
+      d.replaceChildren(h('div', { class: 'stack' }, h('h2', {}, `Locked ${game().name} classes`), h('p', {}, 'Shown by symbol only. Names, perks and colours stay hidden until you reveal a class.'),
         shut.length > 0 && h('div', { class: 'cards' }, shut.map((r) => h('button', { type: 'button', class: 'small withicon', onclick: () => confirm(r) }, icon(r), nameOf(r)))),
         seen.length > 0 && h('div', { class: 'stack' }, h('h3', {}, 'Revealed'), seen.map((r) => h('div', { class: 'row between' }, h('span', {}, nameOf(r)), h('button', { type: 'button', class: 'small', onclick: () => hide(r) }, 'Hide again')))),
         h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => d.close() }, 'Close'))));
     };
-    const hide = (r) => { st.revealed = st.revealed.filter((x) => x !== r); for (const b of ['A', 'B']) if (st[b].cls === r) st[b] = made('o0'); if (man && man.cls === r) man = null; ioMsg = ''; changed('build'); list(); };
+    const hide = (r) => { st.revealed = st.revealed.filter((x) => x !== r); for (const b of ['A', 'B']) if (st[b].cls === r) st[b] = made(FIRST[gameId()]); if (man && man.cls === r) man = null; ioMsg = ''; changed('build'); list(); };
     const confirm = (r) => d.replaceChildren(h('div', { class: 'stack' }, h('h2', { class: 'row' }, icon(r), `Reveal ${nameOf(r)}?`), h('p', {}, 'This shows its real name, perks and colour, and puts it in the build you are editing.'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => show(r) }, 'Reveal'), h('button', { type: 'button', onclick: list }, 'See all locked classes'), h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'))));
     ref ? confirm(ref) : list();
@@ -298,7 +322,7 @@
       return h('div', { class: 'box stack' }, h('div', { class: 'row between' }, h('h3', {}, extra ? `Extra target ${i + 1}` : `Target ${i + 1}`),
         !extra && i === 0 && (s.nT > 1 || (n.extraTargets && s.nE > 0)) && h('button', { type: 'button', class: 'small', id: 'copyT', onclick: () => { const c = () => JSON.parse(JSON.stringify(st.targets[0])); st.targets = st.targets.map(c); st.extras = st.extras.map(c); changed('structure'); } }, 'Copy to all')),
         h('div', { class: 'fields' }, field('Shield', num(t, 'shield', 0, 20, 'value', id + '-shield')), field('Hit points (blank: no limit)', numInput(id + '-hp', t.hp, 1, 999, (v) => { t.hp = v; changed('value'); }, true))),
-        h('div', { class: 'checks' }, flag('adv', 'Advantage'), flag('dis', 'Disadvantage'), flag('poison', 'Poisoned'), flag('ward', 'Ward'), flag('brittle', 'Brittle')),
+        h('div', { class: 'checks' }, flag('adv', 'Advantage'), flag('dis', 'Disadvantage'), flag('poison', 'Poisoned'), !first1() && flag('ward', 'Ward'), !noBrittle() && flag('brittle', 'Brittle')),
         each.length > 0 && h('div', { class: 'fields' }, each.map((q) => situ(q, t.s, `${id}-${q.id}`))));
     };
     redraw($('setup'), [
@@ -312,7 +336,7 @@
       h('h2', {}, 'Cards added to the deck'),
       h('div', { class: 'box fields' }, field('Blesses', num(x, 'bless', 0, 10, 'extra')), field('Curses', num(x, 'curse', 0, 10, 'extra')), field('−1 cards from items', num(x, 'itemMinus', 0, 15, 'extra')), field('−1 cards from scenario effects', num(x, 'scenMinus', 0, 15, 'extra'))),
       h('details', { class: 'box', id: 'more', open: moreOpen, ontoggle: (e) => { moreOpen = e.target.open; } }, h('summary', {}, 'Choices and calculation'), h('div', { class: 'stack' },
-        pick('s-adv', 'With advantage, take', [['damage', 'the card with most damage'], ['effects', 'a card with an effect if there is one']], s, 'advRule'),
+        !first1() && pick('s-adv', 'With advantage, take', [['damage', 'the card with most damage'], ['effects', 'a card with an effect if there is one']], s, 'advRule'),
         pick('s-order', 'When a 2x is drawn', [['addFirst', 'add everything, then double'], ['x2First', 'double, then add']], s, 'order'),
         pick('s-method', 'Calculate', [['auto', 'exactly if fast, otherwise simulate'], ['sim', 'always simulate']], s, 'method'),
         pick('s-n', 'Simulated rounds', [[100000, '100,000'], [200000, '200,000'], [1000000, '1,000,000']], s, 'n'),
@@ -478,33 +502,30 @@
   }
 
   /* ---------- best next perk ---------- */
-  const bad = (mods) => 1 - E.modAtLeast(mods, st.modAt);
-  /* What a bad draw costs on top of the lost damage: the enemy you meant to kill gets to attack again. 0.5 comes from
-     the monsters' hit points, shields and attacks, with about a quarter of attacks planned as kills. */
-  const BAD_COST = 0.5;
-  const RANKS = { useful: (o) => o.useful, average: (o) => o.gain, bad: (o) => bad(rank.mods) - bad(o.mods), score: (o) => o.useful + BAD_COST * (bad(rank.mods) - bad(o.mods)) };
+  const bad = E.badness;
+  const RANKS = { useful: (o) => o.useful, average: (o) => o.gain, bad: (o) => bad(rank.mods) - bad(o.mods), score: (o) => E.perkScore(rank, o) };
   let assumeOpen = false;
   /* what the ranking is measured on, and the settings for it */
   function nextHead(b) {
     const ref = st[b].cls, name = nameOf(ref), nx = st.next, p = playOf(ref), play = byPlay(), again = () => { save(); renderPanel(); };
-    const setPlay = (k) => (v) => { if (playOf(ref)[k] === v) return; st.play[ref] = Object.assign({}, NO_PLAY, playOf(ref), { [k]: v }); if (k !== 'bonus') { const o = k === 'adv' ? 'dis' : 'adv'; st.play[ref][o] = Math.min(st.play[ref][o], 100 - v); } rankSoon(); };
+    const setPlay = (k) => (v) => { if (playOf(ref)[k] === v) return; st.play[ref] = Object.assign({}, NO_PLAY, playOf(ref), { [k]: v }); if (k === 'adv' || k === 'dis') { const o = k === 'adv' ? 'dis' : 'adv'; st.play[ref][o] = Math.min(st.play[ref][o], 100 - v); } rankSoon(); };
     const f = (label, id, el, unit) => h('div', { class: 'row' }, h('label', { for: id }, label), el, unit);
     const values = printed(ref), counts = [...new Set(values)].sort((x, y) => x - y).map((v) => `${v}${values.filter((x) => x === v).length > 1 ? ' ×' + values.filter((x) => x === v).length : ''}`).join(', ');
     const level = (id, lo, hi, cur, first, pick) => h('select', { id, onchange: (e) => { pick(e.target.value === '' ? null : +e.target.value); again(); rankSoon(); } }, first && h('option', { value: '', selected: cur === null }, first), Array.from({ length: hi - lo + 1 }, (_, i) => h('option', { value: lo + i, selected: cur === lo + i }, lo + i)));
     /* situational questions any perk still to take, or the deck, would ask */
     const full = E.inputsOf(E.buildDeck(peek(ref).perks, peek(ref).perks.map((q) => q.count), {})).list.filter((i) => SIMPLE_INPUTS.includes(i.id));
-    const store = (i) => (i.scope === 'target' ? st.targets[0].s : st.set.ctx), ask = (i) => i.label.replace('to it', 'to the target').replace(/^It is/, 'The target is');
+    const store = (i) => (i.scope === 'target' ? st.targets[0].s : st.set.ctx), ask = (i) => i.label.replace(/\b(to|on) it\b/, '$1 the target').replace(/^It is/, 'The target is');
     const setIn = (i) => (v) => { if (store(i)[i.id] === v) return; store(i)[i.id] = v; rankSoon(); };
     return [
       h('div', { class: 'row' }, seg('Measured on', [['play', 'Typical attacks'], ['setup', 'The attack I set up']], nx.basis, (v) => { nx.basis = v; save(); applyBasis(); renderPanel(); computeRank(); })),
-      h('p', { class: 'muted' }, h('b', {}, 'Score'), ' is useful damage per ', !play && !st.simple ? 'round' : 'attack', ', plus 0.5 for each bad draw avoided.', ' Useful damage leaves out overkill. ', play ? `Measured on ${name}'s printed attacks up to level ${nx.lvl} (Attack ${counts}${p.bonus ? `; each +${p.bonus}` : ''}). Enemies have the hit points and shields of real level ${enemyLevel()} monsters.` : `Measured on ${name} making the attack you set up (Attack ${st.set.attack}). Where you gave no hit points, enemies have those of real level ${enemyLevel()} monsters.`),
+      h('p', { class: 'muted' }, h('b', {}, 'Score'), ' is useful damage per ', !play && !st.simple ? 'round' : 'attack', ', plus ¼ of the bad draws avoided', !play && !st.simple ? ' on each attack' : '', '. A Miss counts as a whole bad draw, a −2 as ⅔ and a −1 as ⅓.', ' Useful damage leaves out overkill. ', play ? `Measured on ${peek(ref).noCards ? 'all the other classes’' : name + '\'s'} printed attacks up to level ${nx.lvl} (Attack ${counts}${p.bonus ? `; each +${p.bonus}` : ''}${p.shield ? `; +${p.shield} more against shielded enemies` : ''}). Enemies have the hit points and shields of real level ${enemyLevel()} monsters.` : `Measured on ${name} making the attack you set up (Attack ${st.set.attack}). Where you gave no hit points, enemies have those of real level ${enemyLevel()} monsters.`),
       h('div', { class: 'row', style: 'gap:8px 20px' },
         play && f('Character level', 'n-lvl', level('n-lvl', 1, 9, nx.lvl, null, (v) => { nx.lvl = v; })),
         f('Enemy level', 'n-enemy', level('n-enemy', 0, 7, nx.enemy, `usual (${Math.ceil(nx.lvl / 2)})`, (v) => { nx.enemy = v; })),
-        play && f('Attacks with advantage', 'n-adv', numInput('n-adv', p.adv, 0, 100, setPlay('adv')), '%'), play && f('with disadvantage', 'n-dis', numInput('n-dis', p.dis, 0, 100, setPlay('dis')), '%')),
+        play && f('Boost against shielded enemies', 'n-shield', numInput('n-shield', p.shield, 0, 20, setPlay('shield'))),
+        play && !st.simple && f('Attacks with advantage', 'n-adv', numInput('n-adv', p.adv, 0, 100, setPlay('adv')), '%'), play && !st.simple && f('with disadvantage', 'n-dis', numInput('n-dis', p.dis, 0, 100, setPlay('dis')), '%')),
       h('details', { class: 'box', id: 'assume', open: assumeOpen, ontoggle: (e) => { assumeOpen = e.target.open; } }, h('summary', {}, 'More assumptions'), h('div', { class: 'stack' },
-        play && f('Usual bonus to your attacks', 'n-bonus', numInput('n-bonus', p.bonus, 0, 20, setPlay('bonus'))), play && h('p', { class: 'fine' }, 'Printed values leave out items, enhancements and cards that boost every attack. If this class usually has some of those active, add them here.'),
-        h('div', { class: 'row' }, h('span', {}, 'A bad draw is below'), modPicker(modValues([rank && rank.mods ? rank.mods : []]))),
+        play && f('Bonus on every attack', 'n-bonus', numInput('n-bonus', p.bonus, 0, 20, setPlay('bonus'))), play && h('p', { class: 'fine' }, 'An Attack 1 counts as the basic Attack 2. Printed values leave out items, enhancements and boost cards. Boosts saved for shielded enemies have their own setting above; add one here only if it is on for every attack.'),
         play && full.map((i) => (i.type === 'toggle' ? check(ask(i), !!store(i)[i.id], setIn(i), 'n-' + i.id) : f(ask(i), 'n-' + i.id, numInput('n-' + i.id, store(i)[i.id] || 0, 0, i.max, setIn(i)))))))];
   }
   function viewNext() {
@@ -518,16 +539,16 @@
     const col = (k, t) => h('th', { class: 'num', 'aria-sort': st.nextSort === k ? (k === 'bad' ? 'ascending' : 'descending') : 'none' }, h('button', { type: 'button', class: 'sort', id: 'sort-' + k, 'aria-pressed': String(st.nextSort === k), onclick: () => { st.nextSort = k; again(); } }, t, st.nextSort === k ? ' ▾' : ''));
     const now = new Set(E.inputsOf(E.buildDeck(perks, st[b].ticks, extra)).list.map((i) => i.id)), set = play ? { ctx: only(st.set.ctx), targets: [{ s: only(st.targets[0].s) }] } : engineSetup();
     /* inputs only this perk's card would ask for: say what they were counted as */
-    const asks = (o) => E.inputsOf(E.buildDeck(perks, o.ticks, extra)).list.filter((i) => !now.has(i.id)).map((i) => { const v = (i.scope === 'target' ? set.targets[0].s : set.ctx)[i.id]; return `${i.label.replace('to it', 'to the target').replace(/^It is/, 'The target is')}: ${i.type === 'toggle' ? (v ? 'yes' : 'no') : v || 0}`; });
+    const asks = (o) => E.inputsOf(E.buildDeck(perks, o.ticks, extra)).list.filter((i) => !now.has(i.id)).map((i) => { const v = (i.scope === 'target' ? set.targets[0].s : set.ctx)[i.id]; return `${i.label.replace(/\b(to|on) it\b/, '$1 the target').replace(/^It is/, 'The target is')}: ${i.type === 'toggle' ? (v ? 'yes' : 'no') : v || 0}`; });
     const per = play || st.simple ? 'attack' : 'round', fxText = (c) => (c.now === null ? c.label : `${c.label} ${c.was > 0 ? pct(c.was) + ' → ' : ''}${pct(c.now)}`), pm = (x) => x > 0 && h('div', { class: 'fine' }, '±' + dec(x, 3));
     const row = (o, k) => { const p = perks[o.i], q = asks(o); return h('tr', {}, h('td', {}, k + 1),
-      h('td', {}, p.text, o.chances.length > 0 && h('div', { class: 'fxline' }, `Chance per ${per}: ${o.chances.map(fxText).join(', ')}`), o.adv && h('div', { class: 'fine' }, 'Gives advantage when its condition is met. Not counted in the score.'), !o.deck && !o.adv && h('div', { class: 'fine' }, p.noItem || p.noScenario ? 'Keeps −1 cards out.' : 'No effect on the deck.'),
-        q.length > 0 && h('div', { class: 'fine' }, `Counted with ${q.join('; ')}`), o.boxes > 1 && h('div', { class: 'fine' }, `Needs ${o.boxes} more boxes, so it is ranked by gain per box.`), o.blocked && h('div', { class: 'fine' }, 'Does nothing now: the card it replaces is no longer in the deck.')),
+      h('td', {}, p.text, o.chances.length > 0 && h('div', { class: 'fxline' }, `Chance per ${per}: ${o.chances.map(fxText).join(', ')}`), [...new Set((p.add || []).flatMap((c) => (c.fx || []).map((q) => q.note || '')).flatMap((q) => q.split(/(?<=\.) /)).filter((q) => /not (counted|part of)/.test(q)))].map((q) => h('div', { class: 'fine' }, q)), o.adv && h('div', { class: 'fine' }, 'Gives advantage when its condition is met. Not counted in the score.'), !o.deck && !o.adv && h('div', { class: 'fine' }, p.noItem || p.noScenario ? 'Keeps −1 cards out.' : 'No effect on the deck.'),
+        q.length > 0 && h('div', { class: 'fine' }, `Counted with ${q.join('; ')}`), o.boxes > 1 && h('div', { class: 'fine' }, `Needs ${o.boxes} more boxes, so it is ranked by gain per box.`), o.blocked && h('div', { class: 'fine' }, 'Does nothing now: the card it replaces is not in the deck.')),
       h('td', { class: 'num strong' }, signed(RANKS.score(o), 3)), h('td', { class: 'num' }, signed(o.useful, 3), pm(o.usefulMoe)), h('td', { class: 'num' }, signed(o.gain, 3), pm(o.moe)),
       h('td', { class: 'num' }, signedPts(bad(o.mods) - bad(rank.mods))), h('td', {}, h('button', { type: 'button', class: 'small', id: 'take' + o.i, onclick: () => { st[b].ticks[o.i] += o.boxes; changed('build'); } }, 'Take'))); };
-    return [head, h('div', { class: 'row between' }, h('p', { class: 'fine', id: 'rankmethod' }, `Now: ${dec(rank.useful)} useful damage, ${dec(rank.base)} average, ${pct(bad(rank.mods))} bad draws (below ${modName(st.modAt)} or a Miss).${sim ? ' Some of these are simulated; ± is the 95% margin, and gains inside it are too close to call.' : ''} Always a full deck.`), check('Only perks that add an effect', st.nextFx, (v) => { st.nextFx = v; again(); }, 'nextfx')),
+    return [head, h('div', { class: 'row between' }, h('p', { class: 'fine', id: 'rankmethod' }, `Now: ${dec(rank.useful)} useful damage, ${dec(rank.base)} average, ${pct(bad(rank.mods))} bad draws (weighted: Miss 1, −2 ⅔, −1 ⅓).${sim ? ' Some of these are simulated; ± is the 95% margin, and gains inside it are too close to call.' : ''} Always a full deck.`), check('Only perks that add an effect', st.nextFx, (v) => { st.nextFx = v; again(); }, 'nextfx')),
       list.length ? h('div', { class: 'scroll' }, h('table', { id: 'rank' }, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Perk'), col('score', 'Score'), col('useful', 'Useful'), col('average', 'Average'), col('bad', 'Bad draws'), h('th', {}))), h('tbody', {}, list.map(row)))) : h('p', {}, 'No perk that is left adds an effect.'),
-      h('p', { class: 'fine' }, 'Effects are not part of the score: what a Disarm or a Stun is worth depends on the enemy. A rolling +0 card scores about zero because you draw again after it, so its effect comes nearly free. Treat gaps under 0.01 as ties.')];
+      h('p', { class: 'fine' }, `Effects are not part of the score: what a Disarm or a Stun is worth depends on the enemy. A rolling +0 card scores about zero because you draw again after it, so its effect comes nearly free.${first1() ? ' With advantage it does cost you: it takes the place of a second card to choose from.' : ''} Treat gaps under 0.01 as ties.`)];
   }
 
   /* ---------- manual mode ---------- */
@@ -577,7 +598,7 @@
   function manEnd() {
     man.undo.push(snap());
     const s = man.D.endRound();
-    manEvent(`End of round ${man.round}: ${s ? 'a 2x or Miss was drawn, so the discards were shuffled back in' : 'no 2x or Miss in the discards, so nothing was shuffled'}.`);
+    manEvent(`End of round ${man.round}: ${s ? 'a card with the shuffle symbol was drawn, so the discards were shuffled back in' : 'no card with the shuffle symbol in the discards, so nothing was shuffled'}.`);
     man.round++; man.pending = []; man.S.used = 0; man.S.invis = man.P.invis0; man.S.kills = man.P.kills0; renderPanel();
   }
   function manAdd(what) {
@@ -602,7 +623,7 @@
     return [
       h('p', { class: 'muted' }, 'A real shuffled deck. Pick a target to attack it once with the attack you set up.'),
       cmp() && h('div', { class: 'row' }, 'Deck of', seg('Deck to draw from', [['A', 'Build A'], ['B', 'Build B']], st.manual, (v) => { st.manual = v; save(); renderPanel(); })),
-      locked && h('p', { class: 'note' }, 'The build, the cards in the deck or the number of targets changed. Start a new deck to use them.'),
+      locked && h('p', { class: 'note' }, gameOf(man.cls) !== gameId() ? `This deck is from ${DATA.games[gameOf(man.cls)].name}. Start a new deck for ${game().name}.` : 'The build, the cards in the deck or the number of targets changed. Start a new deck to use them.'),
       man.pending.length > 0 && !locked && h('p', { class: 'note' }, `A card added a target: attack ${targetName(man.pending[0]).toLowerCase()} now.`),
       h('div', { class: 'row', id: 'manbtns' }, locked ? null : Array.from({ length: man.n }, (_, i) => { const extra = i >= man.nMain; if (extra && !man.pending.includes(i)) return null; const s = status(i);
         return h('button', { type: 'button', class: man.pending[0] === i || (!man.pending.length && !extra) ? 'primary' : '', id: 'atk' + i, disabled: T.hp[i] <= 0, onclick: () => manAttack(i) }, `Attack ${targetName(i).toLowerCase()}${s ? ` (${s})` : ''}`); }),
@@ -630,11 +651,11 @@
     const take = (t) => { let j; try { j = JSON.parse(t); } catch { return say('Import failed: that is not a valid export.'); }
       const list = (Array.isArray(j) ? j : j && Array.isArray(j.builds) ? j.builds : []).map(cleanBuild).filter(Boolean); if (!list.length) return say('Import failed: no builds found in it.');
       const have = new Set(st.saves.map((s) => JSON.stringify(s))), add = list.filter((x) => !have.has(JSON.stringify(x))); st.saves.push(...add); save(); say(`Imported ${plural(add.length, 'build')}${add.length < list.length ? `, skipped ${list.length - add.length} you already had` : ''}.`); };
-    const loadTo = (b, s) => { if (b === 'B') st.compare = true; st[b] = made(s.cls, s.ticks.slice()); st.edit = b; ioMsg = `Loaded "${s.name}" into build ${b}.`; changed('build'); };
+    const loadTo = (b, s) => { const other = gameOf(s.cls) !== gameId(); if (other) setGame(gameOf(s.cls)); if (b === 'B') st.compare = true; st[b] = made(s.cls, s.ticks.slice()); st.edit = b; ioMsg = `Loaded "${s.name}" into build ${b}.${other ? ` The page switched to ${game().name}; your other builds are kept.` : ''}`; changed('build'); };
     return [
       h('div', { class: 'row' }, h('label', { for: 'savename' }, 'Name'), h('input', { type: 'text', id: 'savename', class: 'grow', maxlength: 60, placeholder: 'optional' }), sides().map((b) => h('button', { type: 'button', id: 'save' + b, class: 'primary', onclick: () => put(b) }, cmp() ? `Save build ${b}` : 'Save build'))),
       h('p', { role: 'status', id: 'iomsg', class: 'muted' }, ioMsg),
-      st.saves.length ? h('table', { id: 'saves' }, h('tbody', {}, st.saves.map((s, i) => h('tr', {}, h('td', {}, visible(s.cls) ? s.name : 'Saved build', h('div', { class: 'fine' }, `${nameOf(s.cls)}, ${plural(s.ticks.reduce((a, x) => a + x, 0), 'box', 'boxes')}`)),
+      st.saves.length ? h('table', { id: 'saves' }, h('tbody', {}, st.saves.map((s, i) => h('tr', {}, h('td', {}, visible(s.cls) ? s.name : 'Saved build', h('div', { class: 'fine' }, `${DATA.games[gameOf(s.cls)].name}: ${nameOf(s.cls)}, ${plural(s.ticks.reduce((a, x) => a + x, 0), 'box', 'boxes')}`)),
         h('td', { class: 'num' }, visible(s.cls) ? h('span', {}, h('button', { type: 'button', class: 'small', id: 'la' + i, onclick: () => loadTo('A', s) }, 'Load as A'), ' ', h('button', { type: 'button', class: 'small', id: 'lb' + i, onclick: () => loadTo('B', s) }, 'Load as B'), ' ') : h('span', { class: 'fine' }, 'Reveal the class to load this '),
           h('button', { type: 'button', class: 'small', id: 'del' + i, onclick: (e) => { if (e.target.dataset.sure) { st.saves.splice(i, 1); save(); say(`Deleted "${visible(s.cls) ? s.name : 'Saved build'}".`); } else { e.target.dataset.sure = '1'; e.target.textContent = 'Really delete?'; } } }, 'Delete')))))) : h('p', { class: 'muted' }, 'No saved builds yet. They are kept in this browser only.'),
       h('div', { class: 'row' }, h('button', { type: 'button', id: 'export', disabled: !st.saves.length, onclick: () => { const u = URL.createObjectURL(new Blob([text()], { type: 'application/json' })); h('a', { href: u, download: 'frosthaven-builds.json' }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000); $('io').value = text(); $('iomsg').textContent = 'Exported. The same text is in the box below if you would rather copy it.'; } }, 'Export all'),
@@ -653,22 +674,27 @@
     return [
       h('div', { class: 'stack' }, h('h2', {}, `How each card effect is handled: ${[...new Set(sides().map((b) => nameOf(st[b].cls)))].join(' and ')}`), h('div', { class: 'scroll' }, h('table', { id: 'handled' }, h('thead', {}, h('tr', {}, h('th', {}, 'Effect'), h('th', {}, 'Handling'))), h('tbody', {}, [...seen.values()].map((f) => h('tr', {}, h('td', {}, f.label), h('td', {}, how(f), f.note && h('div', { class: 'fine' }, f.note)))))))),
       h('div', { class: 'stack' }, h('h2', {}, 'Rules and choices'), h('ul', { style: 'margin:0;padding-left:18px' },
-        li('A modifier is what the drawn cards do to one attack, before shield. A 2x counts as what it adds: +2 at Attack 2, +5 at Attack 5. A Miss is lower than any number. With several attacks or targets, the chances are per attack. Poison and a carried +2 belong to the attack, not to the modifier.'),
-        li('Best next perk scores useful damage (damage up to the hit points the enemy has left) plus 0.5 for each bad draw avoided, because an enemy you meant to kill survives and attacks again. The 0.5 is an estimate from the monsters’ hit points, shields and attack values, taking about a quarter of attacks as planned kills. Typical attacks are the printed attack values on the class’s own cards up to your level, each counted once, leaving out card halves that are lost when played and values that are not a number. Attacks of summons count too.'),
-        li('Enemies there are all monsters in the game except bosses, at the level you pick, normal and elite at 60 to 40 as in the scenarios, with their hit points worked down by ordinary attacks. Shields of 3 and more count as 3. The usual enemy level is half the character level, rounded up. How often you attack with advantage or disadvantage cannot be read from the cards, so it starts at 0%.'),
+        li('A modifier is what the drawn cards do to one attack, before shield. A 2x counts as what it adds: +2 at Attack 2, +5 at Attack 5. A Miss is lower than any number. With several attacks or targets, the chances are per attack. ' + (first1() ? 'Poison belongs' : 'Poison and a carried +2 belong') + ' to the attack, not to the modifier.'),
+        li('Best next perk scores useful damage (damage up to the hit points the enemy has left) plus ¼ of the bad draws avoided, because an enemy that survives a bad draw gets to act again. A Miss counts as a whole bad draw, a −2 as ⅔ and a −1 as ⅓: a −1 spoils about a quarter to a half of the kills a +0 would have made, and a −2 about half to four fifths (averaged over all classes, with a usual bonus of 0 to 2). The ¼ is a judgement: in worked-out fights against the monsters of all three games, also with a teammate, limited reach and tougher enemies, ½ and 1 picked worse perks, because useful damage already counts most of the harm, and ¼ and no bonus came out about equal. Treat close scores as ties. Typical attacks are the printed attack values on the class’s own cards up to your level, each counted once, leaving out card halves that are lost when played and values that are not a number. A character’s own Attack 1 counts as Attack 2, because any card can be played as a basic Attack 2, so an Attack 1 is played for its effects or with a boost. Attacks of summons count too, as printed, and so do the few attacks a card grants to an ally or a controlled enemy. Attacks on shielded enemies get +1 unless you change it, because players tend to save their boosts for those. The +1 is a judgement, not a measurement.'),
+        li(`Enemies there are the monsters in the game, except bosses${game().special ? ' and five special ones whose hit points depend on the number of characters' : ''}, at the level you pick, normal and elite at ${Math.round(100 * (1 - game().elite))} to ${Math.round(100 * game().elite)} as in the scenarios, with their hit points worked down by ordinary attacks. Shields of 3 and more count as 3. The usual enemy level is half the character level, rounded up; on a harder difficulty, raise it by one or two. How often you attack with advantage or disadvantage cannot be read from the cards, so it starts at 0%.`),
         li('Rolling cards: keep drawing until a card that does not roll. Any Miss among the cards used makes the damage 0.'),
-        li('Advantage and disadvantage: after the first card that does not roll, draw one more. Advantage uses the rolling cards and the better of the last two. Disadvantage uses only the worse one.'),
+        first1() ? [li('Gloomhaven here means the first edition, with its own rules, perks, attack cards and monsters.'),
+        li('Advantage and disadvantage: draw two cards, and if both roll, go on until one does not. Advantage adds the rolling cards to the other card; with no rolling card it uses the better of the two. Disadvantage ignores rolling cards and uses the worse of the two.'),
+        li('Better or worse is unclear when one card has the higher number and the other an effect it lacks, such as a +1 and a +0 Stun. Then the first one drawn is used, with advantage too.'),
+        li('A 2x with a rolling +1: the player may choose the order, so the +1 is added before doubling unless you change it in Full mode.')]
+        : [li('Advantage and disadvantage: after the first card that does not roll, draw one more. Advantage uses the rolling cards and the better of the last two. Disadvantage uses only the worse one.'),
         li('Disadvantage, unclear cases: a card is worse only if its number is not higher and the other card has all of its effects. Otherwise the first one drawn is used. Bonuses from the board count as part of the number. "Kill the summon" counts as an unknown bonus, as in the official FAQ.'),
         li('"Most damage" looks at this attack first, and counts an added target, splash damage and a carried +2 for what they are worth. Ties go to the card with more effects.'),
-        li('Ward and brittle stay if shield blocks everything. Ward on 1 damage leaves 0 and is used up.'),
+        li((noBrittle() ? 'Ward stays' : 'Ward and brittle stay') + ' if shield blocks everything. Ward on 1 damage leaves 0 and is used up.'),
+        gameId() === 'gh2e' && li('The second edition has its own perks, attack cards and monsters. Its attack rules are those of Frosthaven, without brittle. Two locked classes have no ability cards in the source yet, so their typical attacks are those of all the other classes.')],
         li('Damage in the charts is not capped at the remaining hit points. Dead targets are skipped in later attacks and no card is drawn for them.'),
-        li('Poison and brittle from a card affect later attacks in the same round, not the attack that applied them.'),
+        li(noBrittle() ? 'Poison from a card adds to later attacks in the same round, not to the attack that applied it.' : 'Poison and brittle from a card affect later attacks in the same round, not the attack that applied them.'),
         li('If the deck runs out, the discards are shuffled. Cards already drawn for the current attack stay out.'),
-        li('A 2x added by a perk does not cause an end-of-round shuffle; only the 2x and Miss from the base deck do.'))),
+        li('A 2x added by a perk does not cause an end-of-round shuffle; only the 2x and Miss from the base deck do' + (gameId() === 'gh2e' ? ', and a −2 that replaces the Miss.' : '.')))),
       h('div', { class: 'stack' }, h('h2', {}, 'Source and licence'),
         h('p', {}, 'Perk data and texts: ', h('a', { href: DATA.source, rel: 'noopener' }, 'Gloomhaven Secretariat'), ` by Lurkars and contributors, version ${DATA.commit.slice(0, 10)}, embedded ${DATA.built}. Licensed under the `, h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', rel: 'noopener' }, 'GNU AGPL 3.0'), '. This page adapts that data and is distributed under the same licence, without any warranty. ', h('a', { href: 'https://github.com/RustyCabbage/frosthaven_modifier_deck', rel: 'noopener' }, 'Source code of this page'), '.'),
         h('p', { class: 'fine' }, 'Class symbols come from the same project, shown here without their colours.'),
-        h('p', { class: 'fine' }, 'Frosthaven and all related properties, images and text are owned by Cephalofair Games. This is an unofficial fan tool.'))
+        h('p', { class: 'fine' }, 'Frosthaven, Gloomhaven and all related properties, images and text are owned by Cephalofair Games. This is an unofficial fan tool.'))
     ];
   }
 
@@ -683,5 +709,6 @@
     $('mode').replaceChildren(seg('Mode', [[true, 'Simple'], [false, 'Full']], st.simple, (v) => { st.simple = v; if (v) st.edit = 'A'; if (st.scope !== 'total') st.scope = 'total'; results = null; applyMode(); go(document.body.dataset.view); renderTabs(); changed('build'); renderPanel(); }));
     $('views').querySelector('[data-go=output]').textContent = st.simple ? 'Odds' : 'Results';
   }
-  load(); applyTheme(); applyMode(); go(st.simple && st.A.ticks.some(Boolean) ? 'output' : 'build'); renderTabs(); renderBuild(); renderSetup(); renderPanel(); compute();
+  const applyGame = () => { $('title').textContent = `${game().name} modifier decks`; };
+  load(); applyTheme(); applyGame(); applyMode(); go(st.simple && st.A.ticks.some(Boolean) ? 'output' : 'build'); renderTabs(); renderBuild(); renderSetup(); renderPanel(); compute();
 })();

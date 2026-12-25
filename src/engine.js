@@ -1,4 +1,4 @@
-/* Frosthaven attack modifier rules engine. No page code in here: it runs in the page, in a Web Worker and in Node.
+/* Frosthaven and Gloomhaven (first edition) attack modifier rules engine. No page code in here: it runs in the page, in a Web Worker and in Node.
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 (function (root) {
@@ -84,7 +84,7 @@
   }
 
   /* ---------- one prepared problem ---------- */
-  /* setup = {attack, pierce, attacks, summon, order:'addFirst'|'x2First', advRule:'damage'|'effects', ctx:{},
+  /* setup = {attack, pierce, attacks, summon, order:'addFirst'|'x2First', advRule:'damage'|'effects', ctx:{}, rules:'gh1' or none (Frosthaven),
    *          targets:[T], extras:[T]},  T = {shield, hp|null, poison, ward, brittle, adv, dis, s:{}} */
   function prepare(deck, setup) {
     const types = deck.cards, ctx = setup.ctx || {};
@@ -109,7 +109,7 @@
     return {
       types, T, fxKeys, fx: perCard, num, live, setup, ctx, n: types.length, nMain: setup.targets.length,
       atk: +setup.attack || 0, pierce: +setup.pierce || 0, attacks: Math.max(1, setup.attacks | 0), x2First: setup.order === 'x2First',
-      preferFx: setup.advRule === 'effects', summon: !!setup.summon,
+      preferFx: setup.advRule === 'effects', ed1: setup.rules === 'gh1', summon: !!setup.summon,
       roll: types.map((t) => !!t.roll), counts: types.map((t) => t.n), out: types.map((t) => t.out || 0),
       storeType, storeN: storeType < 0 ? 0 : perCard[storeType].find((f) => f.k === 'store').n,
       stored0: storeType < 0 ? 0 : Math.min(ctx.stored | 0, types[storeType].n - (types[storeType].out || 0)),
@@ -220,12 +220,17 @@
     if (noBetter(P, S, t, first, second, stored)) return first;
     return noBetter(P, S, t, second, first, stored) ? second : first; /* unclear: the first one drawn */
   }
+  /* Gloomhaven, first edition: when it is unclear which card is better, the first one drawn counts. */
+  function best1(P, S, t, first, second, stored) {
+    if (noBetter(P, S, t, second, first, stored)) return first;
+    return noBetter(P, S, t, first, second, stored) ? second : first;
+  }
   /* draw = {rolled:[types], last:[0..2 types]} -> the cards that count */
   function usedCards(P, S, t, m, draw, stored, later) {
     const l = draw.last;
     if (m === 0 || l.length === 0) return draw.rolled.concat(l);
     if (l.length === 1) return m > 0 ? draw.rolled.concat(l) : l.slice();
-    return m > 0 ? draw.rolled.concat(better(P, S, t, draw.rolled, l[0], l[1], stored, later)) : [worse(P, S, t, l[0], l[1], stored)];
+    return m > 0 ? draw.rolled.concat(P.ed1 ? best1(P, S, t, l[0], l[1], stored) : better(P, S, t, draw.rolled, l[0], l[1], stored, later)) : [worse(P, S, t, l[0], l[1], stored)];
   }
 
   /* ---------- one attack on one target ---------- */
@@ -316,6 +321,10 @@
     draw(m) {
       const rolled = [], last = [];
       let k;
+      if (this.P.ed1 && m !== 0) { /* two cards, and on until one does not roll */
+        for (let i = 0; (i < 2 || !last.length) && (k = this.take()) >= 0; i++) (this.P.roll[k] ? rolled : last).push(k);
+        return { rolled, last };
+      }
       while ((k = this.take()) >= 0) { if (this.P.roll[k]) rolled.push(k); else { last.push(k); break; } }
       if (m !== 0 && last.length) { k = this.take(); if (k >= 0) last.push(k); }
       return { rolled, last };
@@ -395,6 +404,7 @@
   /* ---------- exact probabilities ---------- */
   /* All ways one attack can draw, merged by which cards were drawn (order only matters for the last two). */
   function leaves(P, deck, disc, m) {
+    if (P.ed1 && m !== 0) return leaves1(P, deck, disc);
     const out = [];
     let layer = new Map([['', { deck, disc, rolled: [], p: 1 }]]);
     const refill = (s) => (sum(s.deck) ? s : sum(s.disc) ? { deck: s.disc, disc: new Array(P.n).fill(0), rolled: s.rolled, p: s.p } : null);
@@ -423,6 +433,27 @@
               out.push({ p: p * r.deck[j] / M, deck: e, disc: r.disc, rolled: s.rolled, last: [k, j] });
             }
           }
+        }
+      }
+      layer = next;
+    }
+    return out;
+  }
+  /* The same for advantage and disadvantage in the first edition: two cards, and on until one does not roll. */
+  function leaves1(P, deck, disc) {
+    const out = [], zero = new Array(P.n).fill(0);
+    let layer = new Map([['', { deck, disc, rolled: [], last: [], p: 1 }]]);
+    for (let i = 0; layer.size; i++) {
+      const next = new Map();
+      for (const s of layer.values()) {
+        if (i >= 2 && s.last.length) { out.push(s); continue; }
+        let d0 = s.deck, x0 = s.disc, N = sum(d0);
+        if (!N) { d0 = x0; x0 = zero; N = sum(d0); if (!N) { out.push(s); continue; } }
+        for (let k = 0; k < P.n; k++) if (d0[k]) {
+          const d = d0.slice(), rolled = P.roll[k] ? s.rolled.concat(k).sort((a, b) => a - b) : s.rolled, last = P.roll[k] ? s.last : s.last.concat(k), p = s.p * d0[k] / N;
+          d[k]--;
+          const key = rolled.join() + '/' + last.join() + '/' + (x0 === disc ? 0 : 1), e = next.get(key);
+          if (e) e.p += p; else next.set(key, { deck: d, disc: x0, rolled, last, p });
         }
       }
       layer = next;
@@ -511,6 +542,10 @@
     return simulate(P, Math.max(100000, opts.n || 200000), opts.seed, opts.progress);
   }
 
+  /* how bad the draws are on average: a Miss counts 1, a -2 two thirds, a -1 one third. Middle values: over all
+   * classes' printed attacks and real monster hit points, a -1 spoils 27 to 48% of the kills a +0 would make and a -2
+   * 53 to 81%, the more the smaller the attacks. */
+  const badness = (mods) => mods.reduce((s, m) => s + m.p * (m.v === null ? 1 : Math.min(1, Math.max(0, -m.v / 3))), 0);
   /* Chance that one attack's modifier is at least v. A Miss is below everything. */
   const modAtLeast = (mods, v) => mods.reduce((s, m) => s + (m.v !== null && m.v >= v ? m.p : 0), 0);
 
@@ -546,19 +581,19 @@
   function typical(play) {
     const count = new Map(), out = [], all = play.left.flat().reduce((a, b) => a + b, 0);
     play.values.forEach((v) => { const a = Math.max(0, v + (play.bonus || 0)); count.set(a, (count.get(a) || 0) + 1 / play.values.length); });
-    for (const [attack, wa] of count) for (const [adv, dis, wm] of [[false, false, 1 - play.adv - play.dis], [true, false, play.adv], [false, true, play.dis]]) play.left.forEach((left, shield) => {
-      const w = wa * wm * left.reduce((a, b) => a + b, 0) / all;
-      if (w > 1e-9) out.push({ w, left, setup: { attack, pierce: 0, attacks: 1, summon: false, order: 'addFirst', advRule: 'damage', ctx: play.ctx || {}, extras: [],
+    for (const [base, wa] of count) for (const [adv, dis, wm] of [[false, false, 1 - play.adv - play.dis], [true, false, play.adv], [false, true, play.dis]]) play.left.forEach((left, shield) => {
+      const w = wa * wm * left.reduce((a, b) => a + b, 0) / all, attack = base + (shield ? play.shieldBonus || 0 : 0); /* players save boosts for shielded enemies */
+      if (w > 1e-9) out.push({ w, left, setup: { attack, pierce: 0, attacks: 1, summon: false, order: 'addFirst', advRule: 'damage', rules: play.rules, ctx: play.ctx || {}, extras: [],
         targets: [{ shield, hp: null, poison: false, ward: false, brittle: false, adv, dis, s: play.s || {} }] } });
     });
     return out;
   }
   /* Weighted average of a deck over cases [{w, setup, left}]. */
   function combine(deck, cases, opts) {
-    const mods = new Map(), any = {}, r = { mean: 0, moe: 0, useful: 0, usefulMoe: 0, method: 'exact' };
+    const mods = new Map(), any = {}, r = { mean: 0, moe: 0, useful: 0, usefulMoe: 0, attacks: 0, method: 'exact' };
     for (const { w, setup, left } of cases) {
       const e = evaluate(deck, setup, opts), u = useful(e, setup, left);
-      r.mean += w * e.total.mean; r.moe += w * e.total.moe; r.useful += w * u.mean; r.usefulMoe += w * u.moe;
+      r.mean += w * e.total.mean; r.moe += w * e.total.moe; r.useful += w * u.mean; r.attacks += w * e.total.attacks; r.usefulMoe += w * u.moe;
       if (e.method === 'sim') r.method = 'sim';
       e.total.mods.forEach((m) => { const o = mods.get(m.v) || { v: m.v, p: 0, x2: 0 }; o.p += w * m.p; o.x2 += w * m.x2; mods.set(m.v, o); });
       e.total.fx.forEach((f) => { any[f.label] = (any[f.label] || 0) + w * f.any; });
@@ -566,6 +601,12 @@
     r.mods = [...mods.values()].sort((a, b) => (a.v === null ? -1 : b.v === null ? 1 : a.v - b.v)); r.any = any;
     return r;
   }
+  /* What bad draws cost on top of the lost damage: an enemy that survives gets to act again. A quarter of a damage for a
+   * Miss, less for a -2 and a -1. Worked-out fights against real monsters (reports/math-audit-2026-12-25) showed that costs
+   * of 1/2 and 1 pick worse perks, because useful damage already counts most of the harm; 1/4 and none came out about equal.
+   * badness is per attack and useful damage per round, so the cost is taken for every attack of the round. */
+  const BAD_COST = 0.25;
+  const perkScore = (rank, o) => o.useful + BAD_COST * rank.attacks * (badness(rank.mods) - badness(o.mods));
   function rankPerks(perks, ticks, extra, cases, opts, step) {
     const now = buildDeck(perks, ticks, extra), base = combine(now, cases, opts), list = nextPerks(perks, ticks);
     const plain = (d) => JSON.stringify([d.cards.map((c) => [c.key, c.n]), d.adv]), same = plain(now);
@@ -579,10 +620,10 @@
       if (step) step((k + 1) / list.length);
     });
     list.sort((a, b) => b.useful / b.boxes - a.useful / a.boxes || (b.deck - a.deck) || a.i - b.i);
-    return { base: base.mean, useful: base.useful, mods: base.mods, method: base.method, list };
+    return { base: base.mean, useful: base.useful, attacks: base.attacks, mods: base.mods, method: base.method, list };
   }
 
-  const API = { rng, buildDeck, inputsOf, prepare, newState, copyState, begin, nextTarget, resolve, Deck, playAttack, mode, exact, simulate, evaluate, useful, typical, combine, rankPerks, nextPerks, active, face, alive, usedCards, modAtLeast };
+  const API = { rng, buildDeck, inputsOf, prepare, newState, copyState, begin, nextTarget, resolve, Deck, playAttack, mode, exact, simulate, evaluate, useful, typical, combine, perkScore, rankPerks, nextPerks, active, face, alive, usedCards, badness, modAtLeast };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.FHEngine = API;
 })(typeof self !== 'undefined' ? self : globalThis);
